@@ -1,12 +1,12 @@
 GitLab runner 2 setup
 Overview
-A second GitLab runner, upsure-runner-2 (runner #14), now runs as its own Docker container, gitlab-runner-2, on gitlab-new-vm. The existing runner, upsure-runner (runner #11), its container and its config were not changed.
+A second GitLab runner, testing-runner-2 (runner #14), now runs as its own Docker container, gitlab-runner-2, on gitlab-new-vm. The existing runner, testing-runner (runner #11), its container and its config were not changed.
 
 Existing runner
 New runner
 GitLab runner
-#11 upsure-runner
-#14 upsure-runner-2
+#11 testing-runner
+#14 testing-runner-2
 Container
 gitlab-runner
 gitlab-runner-2
@@ -23,7 +23,7 @@ Executor
 Docker + docker:27.3.1-dind, TLS off
 Same
 Cache
-GCS bucket inbox-runner-cache (asia-south1)
+GCS bucket testing-runner-cache (asia-south1)
 Same bucket, shared
 Host port
 8093 (web terminal, unused)
@@ -52,7 +52,7 @@ The setup takes four steps and never edits the existing runner’s folder or con
 GitLab DNS:
 https://<GITLAB_DNS>
     1. Go to Admin area → CI/CD → Runners → New instance runner.
-    2. Set Tags to runner-2, leave Run untagged jobs unticked, and set the description to upsure-runner-2.
+    2. Set Tags to runner-2, leave Run untagged jobs unticked, and set the description to testing-runner-2.
     3. Click Create runner and copy the glrt-... token. GitLab shows it only once.
 2. Create a separate config folder
 sudo mkdir -p /etc/gitlab-runner-2
@@ -65,7 +65,7 @@ concurrent = 2
 check_interval = 0
 
 [[runners]]
-  name = "upsure-runner-2"
+  name = "testing-runner-2"
   url = "https://<GITLAB_DNS>"
   token = "<RUNNER_2_TOKEN>"
   executor = "docker"
@@ -74,9 +74,9 @@ check_interval = 0
     Path = "gitlab-cache"
     Shared = true
     [runners.cache.gcs]
-      AccessID = "elocker-service@inbox-global.iam.gserviceaccount.com"
+      AccessID = "elocker-service@testing-global............."
       CredentialsFile = "/etc/gitlab-runner/service-account.json"
-      BucketLocation = "asia-south1"
+      BucketLocation = "asia-south1--"
       BucketName = "tst-cache"
   [runners.docker]
     tls_verify = false
@@ -103,7 +103,7 @@ sudo docker logs --tail 20 gitlab-runner-2
     • ☐ docker ps lists both gitlab-runner and gitlab-runner-2
     • ☐ The log shows Configuration loaded and no repeated ERROR lines
     • ☐ Admin area → CI/CD → Runners shows #14 as Online
-    • ☐ A test job tagged runner-2 logs Running with gitlab-runner ... on upsure-runner-2
+    • ☐ A test job tagged runner-2 logs Running with gitlab-runner ... on testing-runner-2
 Using the new runner
 Jobs reach a runner by tag: today docker jobs go to #11 and only runner-2 jobs go to #14.
 Goal
