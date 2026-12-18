@@ -1,0 +1,150 @@
+GitLab runner 2 setup
+Overview
+A second GitLab runner, upsure-runner-2 (runner #14), now runs as its own Docker container, gitlab-runner-2, on gitlab-new-vm. The existing runner, upsure-runner (runner #11), its container and its config were not changed.
+
+Existing runner
+New runner
+GitLab runner
+#11 upsure-runner
+#14 upsure-runner-2
+Container
+gitlab-runner
+gitlab-runner-2
+Config file on VM
+/etc/gitlab-runner/config.toml
+/etc/gitlab-runner-2/config.toml
+Tags
+docker
+runner-2
+Max concurrent jobs
+4
+2
+Executor
+Docker + docker:27.3.1-dind, TLS off
+Same
+Cache
+GCS bucket inbox-runner-cache (asia-south1)
+Same bucket, shared
+Host port
+8093 (web terminal, unused)
+None (not needed)
+Environment
+Both runners share one VM, so they share its CPU, RAM and disk.
+Resource
+Value (18 Dec 2026)
+Host
+gitlab--vm (GCP, KVM)
+CPU
+4 vCPUs (2 cores × 2 threads), Intel Xeon 2.80 GHz
+RAM
+16 GB, about 8.7 GB available with 1 job running
+Swap
+None
+Disk
+243 GB, 108 GB free (56% used)
+GitLab URL
+https://<GITLAB_DNS>
+Runner image
+gitlab/gitlab-runner:latest
+Setup steps
+The setup takes four steps and never edits the existing runner’s folder or container.
+1. Create the runner in GitLab
+GitLab DNS:
+https://<GITLAB_DNS>
+    1. Go to Admin area → CI/CD → Runners → New instance runner.
+    2. Set Tags to runner-2, leave Run untagged jobs unticked, and set the description to upsure-runner-2.
+    3. Click Create runner and copy the glrt-... token. GitLab shows it only once.
+2. Create a separate config folder
+sudo mkdir -p /etc/gitlab-runner-2
+sudo cp /etc/gitlab-runner/service-account.json /etc/gitlab-runner-2/
+The GCS key file is copied, not moved.
+3. Write the new runner’s config
+Replace <RUNNER_2_TOKEN> with the token from step 1, and <GITLAB_DNS> with your GitLab DNS name.
+sudo tee /etc/gitlab-runner-2/config.toml > /dev/null <<'EOF'
+concurrent = 2
+check_interval = 0
+
+[[runners]]
+  name = "upsure-runner-2"
+  url = "https://<GITLAB_DNS>"
+  token = "<RUNNER_2_TOKEN>"
+  executor = "docker"
+  [runners.cache]
+    Type = "gcs"
+    Path = "gitlab-cache"
+    Shared = true
+    [runners.cache.gcs]
+      AccessID = "elocker-service@inbox-global.iam.gserviceaccount.com"
+      CredentialsFile = "/etc/gitlab-runner/service-account.json"
+      BucketLocation = "asia-south1"
+      BucketName = "tst-cache"
+  [runners.docker]
+    tls_verify = false
+    image = "docker:27.3.1"
+    privileged = true
+    volumes = ["/cache"]
+    shm_size = 0
+    [[runners.docker.services]]
+      name = "docker:27.3.1-dind"
+      alias = "docker"
+      command = ["--tls=false"]
+EOF
+CredentialsFile stays /etc/gitlab-runner/... because that is the path inside the container. It maps to /etc/gitlab-runner-2 on the VM.
+4. Start the container
+sudo docker run -d --name gitlab-runner-2 --restart always \
+  -v /etc/gitlab-runner-2:/etc/gitlab-runner \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  gitlab/gitlab-runner:latest
+No port is published. The runner polls GitLab over an outgoing connection, so it needs no inbound port.
+Verification
+The new runner is healthy when both containers are up and runner #14 shows a green Online badge in GitLab.
+sudo docker ps
+sudo docker logs --tail 20 gitlab-runner-2
+    • ☐ docker ps lists both gitlab-runner and gitlab-runner-2
+    • ☐ The log shows Configuration loaded and no repeated ERROR lines
+    • ☐ Admin area → CI/CD → Runners shows #14 as Online
+    • ☐ A test job tagged runner-2 logs Running with gitlab-runner ... on upsure-runner-2
+Using the new runner
+Jobs reach a runner by tag: today docker jobs go to #11 and only runner-2 jobs go to #14.
+Goal
+What to change
+Old runner touched?
+Send one project to the new runner
+In that project’s .gitlab-ci.yml, set the job’s tags to runner-2
+No
+Let both runners share all docker jobs
+In GitLab, edit runner #14 and set Tags to docker, runner-2
+No
+Jobs that run docker build or docker push need these variables, which sud/on-boarding already sets:
+variables:
+  DOCKER_HOST: tcp://docker:2375
+  DOCKER_TLS_CERTDIR: ""
+Example job for the new runner:
+build:
+  tags:
+    - runner-2
+  script:
+    - docker info
+    - docker build -t myapp .
+Performance
+The second runner cuts queue time when many jobs run at once, but each job runs at the same speed.
+    • Total capacity is now up to 6 parallel jobs (4 + 2), on a VM with 4 vCPUs.
+    • A single docker build takes the same time on either runner, because both share the same CPU and RAM.
+    • More than 2–3 heavy builds at once will slow every job. If that happens, lower concurrent in /etc/gitlab-runner-2/config.toml to 1.
+    • To make each job faster: a larger VM, a separate VM for runner 2, or better caching (dependency caches, docker build --cache-from).
+    • The VM has no swap. A 4 GB swap file guards against out-of-memory kills during heavy builds.
+Rollback, maintenance and security
+Removing the new runner leaves the existing runner exactly as it is.
+Remove the new runner
+sudo docker stop gitlab-runner-2
+sudo docker rm gitlab-runner-2
+sudo rm -rf /etc/gitlab-runner-2
+Then delete runner #14 in Admin area → CI/CD → Runners. Never delete #11.
+Routine maintenance
+    • Restart only the new runner with sudo docker restart gitlab-runner-2.
+    • Config edits in /etc/gitlab-runner-2/config.toml reload automatically, with no restart needed.
+    • Clean old Docker data when no jobs are running: sudo docker system prune -af --filter "until=72h".
+Security
+    • Runner tokens (glrt-...) give access to CI jobs and their secrets. Keep them out of chats, screenshots and tickets.
+    • Both tokens were shared in screenshots or chat during setup. Reset them in GitLab (Runners → runner → Reset runner authentication token), then put the new token in the matching config.toml.
+    • Keep service-account.json private in both config folders.
